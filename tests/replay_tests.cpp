@@ -127,7 +127,7 @@ void corrupt_and_inconsistent_checkpoints_are_rejected() {
     reject_data(bytes.substr(0, bytes.size() - 1), "incomplete");
     reject_data(bytes + "\n", "missing checkpoint checksum");
     reject_data(replace_once(bytes, "cursor 1", "cursor 0"), "checksum mismatch");
-    reject_data(with_checksum(replace_once(body, "thermal-checkpoint 1", "thermal-checkpoint 2")), "version");
+    reject_data(with_checksum(replace_once(body, "thermal-checkpoint 2", "thermal-checkpoint 9")), "unsupported checkpoint version");
     reject_data(with_checksum(replace_once(body, "field 2", "field 3")), "incompatible dimensions");
     reject_data(with_checksum(replace_once(body, "cursor 1", "cursor 300")), "incompatible dimensions");
     reject_data(with_checksum(replace_once(body, "phase 0 1100", "phase 0 1099")), "invalid completed phase");

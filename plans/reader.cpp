@@ -121,6 +121,9 @@ Boundary parse_boundary(Row& row) {
         const auto temperature = row.number("ambient temperature");
         return {BoundaryKind::convection, temperature, row.number("film coefficient")};
     }
+    if (kind == "fluid") {
+        return {BoundaryKind::fluid, 0, 0};
+    }
     throw std::runtime_error("unknown boundary kind: " + kind);
 }
 
@@ -144,12 +147,18 @@ public:
             read_zone(row);
         } else if (kind == "patch") {
             read_patch(row);
+        } else if (kind == "fluid") {
+            read_fluid(row);
+        } else if (kind == "loop") {
+            read_loop(row);
         } else if (kind == "phase") {
             start_phase(row);
         } else if (kind == "power") {
             read_power(row);
         } else if (kind == "edge") {
             read_edge(row);
+        } else if (kind == "flow") {
+            read_flow(row);
         } else if (kind == "end") {
             end_phase();
         } else {
@@ -218,6 +227,30 @@ private:
         plan_.patches.push_back(std::move(patch));
     }
 
+    void read_fluid(Row& row) {
+        geometry_only();
+        FluidDecl fluid;
+        fluid.name = row.name();
+        fluid.volume = row.number("segment volume m3");
+        fluid.volumetric_capacity = row.number("volumetric heat capacity J/m3/K");
+        fluid.initial = row.number("initial temperature K");
+        fluid.patch = row.name();
+        fluid.film = row.number("liquid film coefficient W/m2/K");
+        declare_name(fluids_, plan_.fluids, fluid.name);
+        plan_.fluids.push_back(std::move(fluid));
+    }
+
+    void read_loop(Row& row) {
+        geometry_only();
+        LoopDecl loop;
+        loop.name = row.name();
+        while (!row.empty()) {
+            loop.fluids.push_back(row.name());
+        }
+        declare_name(loops_, plan_.loops, loop.name);
+        plan_.loops.push_back(std::move(loop));
+    }
+
     void start_phase(Row& row) {
         if (active_) {
             throw std::runtime_error("previous phase missing end");
@@ -225,10 +258,16 @@ private:
         auto name = row.name();
         auto duration = row.integer<Tick>("duration milliseconds");
         declare_name(phases_, plan_.phases, name);
-        plan_.phases.push_back({std::move(name), duration,
-            std::vector<double>(zones_.size()), std::vector<Boundary>(patches_.size())});
+        Phase phase;
+        phase.name = std::move(name);
+        phase.duration = duration;
+        phase.sources.assign(zones_.size(), 0.0);
+        phase.boundaries.assign(patches_.size(), Boundary{});
+        phase.flows.assign(loops_.size(), FlowSchedule{});
+        plan_.phases.push_back(std::move(phase));
         source_seen_.assign(zones_.size(), false);
         edge_seen_.assign(patches_.size(), false);
+        flow_seen_.assign(loops_.size(), false);
         active_ = true;
     }
 
@@ -260,6 +299,14 @@ private:
         phase.boundaries[id] = parse_boundary(row);
     }
 
+    void read_flow(Row& row) {
+        auto& phase = active_phase();
+        const auto id = lookup(loops_, row.name());
+        mark(flow_seen_, id);
+        phase.flows[id] = {row.number("signed flow rate m3/s"),
+                           row.number("inlet temperature K")};
+    }
+
     void end_phase() {
         const auto& phase = active_phase();
         for (std::size_t i = 0; i < source_seen_.size(); ++i) {
@@ -272,12 +319,17 @@ private:
                 throw std::runtime_error("phase " + phase.name + " missing edge for " + plan_.patches[i].name);
             }
         }
+        for (std::size_t i = 0; i < flow_seen_.size(); ++i) {
+            if (!flow_seen_[i]) {
+                throw std::runtime_error("phase " + phase.name + " missing flow for loop " + plan_.loops[i].name);
+            }
+        }
         active_ = false;
     }
 
     Plan plan_;
-    NameIndex zones_, patches_, phases_;
-    std::vector<bool> source_seen_, edge_seen_;
+    NameIndex zones_, patches_, phases_, fluids_, loops_;
+    std::vector<bool> source_seen_, edge_seen_, flow_seen_;
     bool active_{}, seen_header_{}, seen_grid_{}, seen_step_{};
 };
 

@@ -1,0 +1,52 @@
+# Synthetic battery tray with two cooling faces on ONE small shared liquid
+# loop. The loop record orders the two segments in the forward flow direction;
+# per-phase flow records schedule signed flow (negative reverses the loop,
+# zero stops the pump while solid-liquid exchange continues).
+thermal-plan 1
+mesh 12 6 1.2 0.6 0.04
+step 250
+zone sec_a 0 6 0 6 60 60 20000 302 320
+zone sec_b 6 12 0 6 60 60 20000 303 320
+patch cool_a west 0 6
+patch cool_b east 0 6
+patch bottom south 0 12
+patch top north 0 12
+fluid liq_a 0.00015 3800000 301.0 cool_a 2500
+fluid liq_b 0.00015 3800000 302.0 cool_b 2500
+loop cool_loop liq_a liq_b
+phase forward 4000
+power sec_a 12000
+power sec_b 6000
+edge cool_a fluid
+edge cool_b fluid
+edge bottom insulated
+edge top convection 295 8
+flow cool_loop 0.00008 298.0
+end
+phase stopped 3000
+power sec_a 8000
+power sec_b 4000
+edge cool_a fluid
+edge cool_b fluid
+edge bottom insulated
+edge top convection 295 8
+flow cool_loop 0 298.0
+end
+phase reverse 4000
+power sec_a 8000
+power sec_b 4000
+edge cool_a fluid
+edge cool_b fluid
+edge bottom insulated
+edge top convection 295 8
+flow cool_loop -0.00008 296.0
+end
+phase resume 2000
+power sec_a 0
+power sec_b 0
+edge cool_a fluid
+edge cool_b fluid
+edge bottom insulated
+edge top convection 295 8
+flow cool_loop 0.00008 300.0
+end

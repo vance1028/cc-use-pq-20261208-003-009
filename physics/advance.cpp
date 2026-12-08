@@ -144,7 +144,7 @@ StepResult advance_field(const Mesh& mesh, const Loads& loads,
             throw std::runtime_error("computed non-physical temperature at cell " + std::to_string(i));
         }
     }
-    return {std::move(increment.values), increment.iterations, increment.residual};
+    return StepResult{std::move(increment.values), {}, increment.iterations, increment.residual};
 }
 
 }

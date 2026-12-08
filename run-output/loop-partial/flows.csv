@@ -1,0 +1,3 @@
+phase,loop,direction,flow_m3_s,inlet_K,flow_in_J,flow_out_J,net_flow_in_J,outlet_K
+forward,cool_loop,forward,8.0000000000000007e-05,298,362368,365520.73190821678,-3152.7319082167814,299.51927892657312
+stopped,cool_loop,stopped,0,298,0,0,0,

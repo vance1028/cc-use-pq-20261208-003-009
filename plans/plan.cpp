@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -91,20 +92,89 @@ bool valid_boundary(const Boundary& bc) {
         return within(bc.value, -1e7, 1e7) && bc.coefficient == 0;
     case BoundaryKind::convection:
         return within(bc.value, 1, 3000) && within(bc.coefficient, 0.001, 1e6);
+    case BoundaryKind::fluid:
+        return bc.value == 0 && bc.coefficient == 0;
     }
     return false;
+}
+
+void check_fluids_and_loops(Plan& plan) {
+    unique_names(plan.fluids, "fluid");
+    unique_names(plan.loops, "loop");
+    std::map<std::string, std::size_t> patch_ids;
+    for (std::size_t p = 0; p < plan.patches.size(); ++p) {
+        if (!patch_ids.emplace(plan.patches[p].name, p).second) {
+            throw std::runtime_error("duplicate patch name: " + plan.patches[p].name);
+        }
+    }
+    std::vector<std::size_t> patch_owner(plan.patches.size(), unassigned);
+    for (std::size_t f = 0; f < plan.fluids.size(); ++f) {
+        auto& fluid = plan.fluids[f];
+        if (!within(fluid.volume, 1e-12, 1e9)
+            || !within(fluid.volumetric_capacity, 1, 1e9)
+            || !within(fluid.initial, 1, 3000)
+            || !within(fluid.film, 0.001, 1e6)) {
+            throw std::runtime_error("fluid properties outside supported range: " + fluid.name);
+        }
+        auto patch = patch_ids.find(fluid.patch);
+        if (patch == patch_ids.end()) {
+            throw std::runtime_error("fluid " + fluid.name + " references undeclared patch: " + fluid.patch);
+        }
+        fluid.patch_id = patch->second;
+        if (patch_owner[fluid.patch_id] != unassigned) {
+            throw std::runtime_error("patch " + fluid.patch + " is linked to more than one fluid");
+        }
+        patch_owner[fluid.patch_id] = f;
+    }
+    std::vector<std::size_t> fluid_owner(plan.fluids.size(), unassigned);
+    for (std::size_t l = 0; l < plan.loops.size(); ++l) {
+        auto& loop = plan.loops[l];
+        if (loop.fluids.empty()) {
+            throw std::runtime_error("loop " + loop.name + " must list at least one fluid");
+        }
+        loop.fluid_ids.clear();
+        loop.fluid_ids.reserve(loop.fluids.size());
+        for (const auto& name : loop.fluids) {
+            auto it = std::find_if(plan.fluids.begin(), plan.fluids.end(),
+                                   [&](const FluidDecl& fluid) { return fluid.name == name; });
+            if (it == plan.fluids.end()) {
+                throw std::runtime_error("loop " + loop.name + " references undeclared fluid: " + name);
+            }
+            const auto id = static_cast<std::size_t>(it - plan.fluids.begin());
+            if (std::find(loop.fluid_ids.begin(), loop.fluid_ids.end(), id) != loop.fluid_ids.end()) {
+                throw std::runtime_error("loop " + loop.name + " lists fluid twice: " + name);
+            }
+            if (fluid_owner[id] != unassigned) {
+                throw std::runtime_error("fluid " + name + " belongs to more than one loop");
+            }
+            fluid_owner[id] = l;
+            loop.fluid_ids.push_back(id);
+        }
+    }
+    for (std::size_t f = 0; f < plan.fluids.size(); ++f) {
+        if (fluid_owner[f] == unassigned) {
+            throw std::runtime_error("fluid " + plan.fluids[f].name + " is not part of any loop");
+        }
+    }
 }
 
 void compile_calendar(Plan& plan) {
     plan.phase_ends.clear();
     Tick end = 0;
     std::uint64_t steps = 0;
+    std::vector<std::size_t> patch_fluid(plan.patches.size(), unassigned);
+    for (std::size_t f = 0; f < plan.fluids.size(); ++f) {
+        patch_fluid[plan.fluids[f].patch_id] = f;
+    }
     for (const auto& phase : plan.phases) {
         if (phase.duration <= 0 || phase.duration > max_time - end) {
             throw std::runtime_error("invalid phase duration: " + phase.name);
         }
         if (phase.sources.size() != plan.zones.size() || phase.boundaries.size() != plan.patches.size()) {
             throw std::runtime_error("phase does not describe every zone and patch: " + phase.name);
+        }
+        if (phase.flows.size() != plan.loops.size()) {
+            throw std::runtime_error("phase does not schedule every loop: " + phase.name);
         }
         for (auto source : phase.sources) {
             if (!within(source, 0, 1e9)) {
@@ -114,6 +184,21 @@ void compile_calendar(Plan& plan) {
         for (const auto& boundary : phase.boundaries) {
             if (!valid_boundary(boundary)) {
                 throw std::runtime_error("invalid boundary value in phase: " + phase.name);
+            }
+        }
+        for (std::size_t p = 0; p < plan.patches.size(); ++p) {
+            const bool linked = patch_fluid[p] != unassigned;
+            const bool fluid_edge = phase.boundaries[p].kind == BoundaryKind::fluid;
+            if (linked != fluid_edge) {
+                throw std::runtime_error("phase " + phase.name + " must bind patch " +
+                    plan.patches[p].name + " with the fluid boundary kind");
+            }
+        }
+        for (std::size_t l = 0; l < plan.loops.size(); ++l) {
+            const auto& flow = phase.flows[l];
+            if (!within(flow.q, -1000.0, 1000.0) || !within(flow.inlet, 1, 3000)) {
+                throw std::runtime_error("invalid flow schedule for loop " + plan.loops[l].name +
+                                         " in phase " + phase.name);
             }
         }
         end += phase.duration;
@@ -151,6 +236,7 @@ const char* boundary_name(BoundaryKind kind) noexcept {
     case BoundaryKind::temperature: return "temperature";
     case BoundaryKind::flux: return "flux";
     case BoundaryKind::convection: return "convection";
+    case BoundaryKind::fluid: return "fluid";
     }
     return "unknown";
 }
@@ -183,14 +269,16 @@ void validate_plan(Plan& plan) {
         throw std::runtime_error("step must be positive and within run horizon limit");
     }
     if (plan.zones.empty() || plan.patches.empty() || plan.phases.empty()
-        || plan.zones.size() > 256 || plan.patches.size() > 256 || plan.phases.size() > 256) {
-        throw std::runtime_error("expected 1 to 256 zones, patches and phases");
+        || plan.zones.size() > 256 || plan.patches.size() > 256 || plan.phases.size() > 256
+        || plan.fluids.size() > 256 || plan.loops.size() > 256) {
+        throw std::runtime_error("expected 1 to 256 zones, patches and phases; at most 256 fluids and loops");
     }
     unique_names(plan.zones, "zone");
     unique_names(plan.patches, "patch");
     unique_names(plan.phases, "phase");
     assign_zones(plan);
     check_patches(plan);
+    check_fluids_and_loops(plan);
     compile_calendar(plan);
 }
 

@@ -6,6 +6,7 @@ namespace thermal {
 
 struct StepResult {
     std::vector<double> temperatures;
+    std::vector<double> fluid_temperatures;
     unsigned iterations{};
     double residual_watts{};
 };

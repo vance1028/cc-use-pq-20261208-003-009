@@ -1,6 +1,7 @@
 #include "audit/report.hpp"
 #include "replay/checkpoint.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -124,11 +125,73 @@ void write_field(std::ostream& out, const Plan& plan, const ReplayState& state) 
     }
 }
 
+void write_fluid_report(std::ostream& out, const Plan& plan, const ReplayState& state) {
+    numeric_format(out);
+    out << "phase,fluid,loop,patch,start_inventory_J,end_inventory_J,solid_exchange_in_J,"
+           "advection_in_J,advection_out_J,balance_error_J,peak_K,peak_at_ms\n";
+    for (std::size_t p = 0; p < state.history.size(); ++p) {
+        const auto& phase = state.history[p];
+        for (std::size_t f = 0; f < plan.fluids.size(); ++f) {
+            const auto& fluid = phase.fluids[f];
+            const auto& tally = fluid.heat;
+            const auto& decl = plan.fluids[f];
+            const auto loop = std::find_if(plan.loops.begin(), plan.loops.end(),
+                [&](const LoopDecl& candidate) {
+                    return std::find(candidate.fluid_ids.begin(), candidate.fluid_ids.end(), f)
+                           != candidate.fluid_ids.end();
+                });
+            out << plan.phases[p].name << ',' << decl.name << ','
+                << (loop == plan.loops.end() ? "-" : loop->name) << ',' << decl.patch << ','
+                << tally.start << ',' << tally.end << ',' << tally.solid_exchange << ','
+                << tally.flow_in << ',' << tally.flow_out << ',' << tally.error() << ','
+                << fluid.maximum << ',' << fluid.maximum_at << '\n';
+        }
+    }
+}
+
+void write_flow_report(std::ostream& out, const Plan& plan, const ReplayState& state) {
+    numeric_format(out);
+    out << "phase,loop,direction,flow_m3_s,inlet_K,flow_in_J,flow_out_J,net_flow_in_J,outlet_K\n";
+    for (std::size_t p = 0; p < state.history.size(); ++p) {
+        const auto& phase = state.history[p];
+        for (std::size_t l = 0; l < plan.loops.size(); ++l) {
+            const auto& loop = phase.loops[l];
+            out << plan.phases[p].name << ',' << plan.loops[l].name << ',' << loop.direction << ','
+                << loop.q << ',' << loop.inlet << ',' << loop.flow_in_J << ',' << loop.flow_out_J
+                << ',' << loop.flow_in_J - loop.flow_out_J << ',';
+            if (loop.q != 0.0) {
+                out << loop.outlet_K;
+            }
+            out << '\n';
+        }
+    }
+}
+
+void write_system_report(std::ostream& out, const Plan& plan, const ReplayState& state) {
+    numeric_format(out);
+    out << "phase,begin_ms,end_ms,solid_start_J,solid_end_J,fluid_start_J,fluid_end_J,"
+           "generated_J,external_boundary_in_J,solid_fluid_exchange_into_fluid_J,"
+           "flow_in_J,flow_out_J,balance_error_J\n";
+    for (std::size_t p = 0; p < state.history.size(); ++p) {
+        const auto totals = system_totals(plan, p, state.history[p]);
+        const auto& frame = state.history[p];
+        out << plan.phases[p].name << ',' << frame.begin << ',' << frame.end << ','
+            << totals.solid_start << ',' << totals.solid_end << ','
+            << totals.fluid_start << ',' << totals.fluid_end << ','
+            << totals.generated << ',' << totals.external_boundary << ','
+            << totals.solid_fluid_exchange << ',' << totals.flow_in << ',' << totals.flow_out
+            << ',' << totals.error << '\n';
+    }
+}
+
 void publish_bundle(const fs::path& destination, const Plan& plan, const ReplayState& state) {
     BundleStaging stage(destination);
     write_file(stage.path(), "summary.csv", write_summary, plan, state);
     write_file(stage.path(), "patches.csv", write_wall_report, plan, state);
     write_file(stage.path(), "field.csv", write_field, plan, state);
+    write_file(stage.path(), "fluids.csv", write_fluid_report, plan, state);
+    write_file(stage.path(), "flows.csv", write_flow_report, plan, state);
+    write_file(stage.path(), "system.csv", write_system_report, plan, state);
     write_file(stage.path(), "checkpoint.txt", write_checkpoint, plan, state);
     stage.commit();
 }

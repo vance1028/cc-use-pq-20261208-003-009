@@ -19,6 +19,8 @@ add_library(thermal
     plans/reader.cpp
     physics/mesh.cpp
     physics/advance.cpp
+    physics/fluid.cpp
+    physics/coupled.cpp
     audit/ledger.cpp
     audit/report.cpp
     replay/checkpoint.cpp
@@ -38,9 +40,19 @@ if(BUILD_TESTING)
     add_executable(replay-tests tests/replay_tests.cpp)
     target_link_libraries(replay-tests PRIVATE thermal)
     add_test(NAME replay-ledger COMMAND replay-tests)
+    add_executable(loop-tests tests/loop_tests.cpp)
+    target_link_libraries(loop-tests PRIVATE thermal)
+    target_compile_definitions(loop-tests PRIVATE FIXTURE_DIR="${PROJECT_SOURCE_DIR}/fixtures")
+    add_test(NAME loop-coupling COMMAND loop-tests)
     add_test(NAME cli-resume COMMAND ${CMAKE_COMMAND}
         -DPROGRAM=$<TARGET_FILE:thermal-replay>
         -DCASE=${PROJECT_SOURCE_DIR}/fixtures/rack.plan
         -DROOT=${CMAKE_CURRENT_BINARY_DIR}/cli-output
         -P ${PROJECT_SOURCE_DIR}/tests/cli.cmake)
+    add_test(NAME cli-loop COMMAND ${CMAKE_COMMAND}
+        -DPROGRAM=$<TARGET_FILE:thermal-replay>
+        -DCASE=${PROJECT_SOURCE_DIR}/fixtures/loop.plan
+        -DTOOLS_DIR=${PROJECT_SOURCE_DIR}/tools
+        -DROOT=${CMAKE_CURRENT_BINARY_DIR}/loop-cli-output
+        -P ${PROJECT_SOURCE_DIR}/tests/loop_cli.cmake)
 endif()

@@ -88,6 +88,32 @@ void read_zone(std::istream& input, ZoneSummary& zone) {
         zone.first_over, zone.cell_ms_over);
 }
 
+void write_fluid(std::ostream& out, const FluidSummary& fluid) {
+    const auto& tally = fluid.heat;
+    out << "fluid " << tally.start << ' ' << tally.end << ' ' << tally.solid_exchange << ' '
+        << tally.flow_in << ' ' << tally.flow_out << ' ' << fluid.maximum << ' '
+        << fluid.maximum_at << '\n';
+}
+
+void read_fluid(std::istream& input, FluidSummary& fluid) {
+    auto& tally = fluid.heat;
+    require(input, "fluid");
+    read_values(input, tally.start, tally.end, tally.solid_exchange, tally.flow_in,
+        tally.flow_out, fluid.maximum, fluid.maximum_at);
+}
+
+void write_loop(std::ostream& out, const LoopSummary& loop) {
+    out << "loop " << loop.loop_id << ' ' << loop.q << ' ' << loop.inlet << ' '
+        << loop.flow_in_J << ' ' << loop.flow_out_J << ' ' << loop.outlet_K << ' '
+        << loop.direction << '\n';
+}
+
+void read_loop(std::istream& input, LoopSummary& loop) {
+    require(input, "loop");
+    read_values(input, loop.loop_id, loop.q, loop.inlet, loop.flow_in_J, loop.flow_out_J,
+        loop.outlet_K, loop.direction);
+}
+
 PhaseSummary read_phase(std::istream& input, const Plan& plan) {
     PhaseSummary frame;
     require(input, "phase");
@@ -101,6 +127,14 @@ PhaseSummary read_phase(std::istream& input, const Plan& plan) {
         require(input, "patch");
         read_values(input, patch);
     }
+    frame.fluids.resize(plan.fluids.size());
+    for (auto& fluid : frame.fluids) {
+        read_fluid(input, fluid);
+    }
+    frame.loops.resize(plan.loops.size());
+    for (auto& loop : frame.loops) {
+        read_loop(input, loop);
+    }
     require(input, "end");
     return frame;
 }
@@ -108,12 +142,19 @@ PhaseSummary read_phase(std::istream& input, const Plan& plan) {
 }
 
 void write_checkpoint(std::ostream& output, const Plan& plan, const ReplayState& state) {
+    if (state.fluid.size() != plan.fluids.size()) {
+        throw std::runtime_error("checkpoint fluid state does not match plan");
+    }
     std::ostringstream body;
     body.imbue(std::locale::classic());
     body << std::setprecision(std::numeric_limits<double>::max_digits10);
-    body << "thermal-checkpoint 1\nplan " << hex(plan.identity) << "\ncursor "
+    body << "thermal-checkpoint 2\nplan " << hex(plan.identity) << "\ncursor "
          << state.next_phase << "\nfield " << state.field.size() << '\n';
     for (auto temperature : state.field) {
+        body << temperature << '\n';
+    }
+    body << "fluid " << state.fluid.size() << '\n';
+    for (auto temperature : state.fluid) {
         body << temperature << '\n';
     }
     for (const auto& frame : state.history) {
@@ -124,6 +165,12 @@ void write_checkpoint(std::ostream& output, const Plan& plan, const ReplayState&
         }
         for (auto patch : frame.patch_heat) {
             body << "patch " << patch << '\n';
+        }
+        for (const auto& fluid : frame.fluids) {
+            write_fluid(body, fluid);
+        }
+        for (const auto& loop : frame.loops) {
+            write_loop(body, loop);
         }
         body << "end\n";
     }
@@ -140,7 +187,7 @@ ReplayState read_checkpoint(std::istream& input, const Plan& plan, const Mesh& m
     unsigned version{};
     require(body, "thermal-checkpoint");
     read_values(body, version);
-    if (version != 1) {
+    if (version != 2) {
         throw std::runtime_error("unsupported checkpoint version");
     }
     require(body, "plan");
@@ -163,6 +210,16 @@ ReplayState read_checkpoint(std::istream& input, const Plan& plan, const Mesh& m
     for (auto& temperature : state.field) {
         read_values(body, temperature);
     }
+    require(body, "fluid");
+    std::size_t fluid_count{};
+    read_values(body, fluid_count);
+    if (fluid_count != plan.fluids.size()) {
+        throw std::runtime_error("checkpoint has incompatible fluid dimensions");
+    }
+    state.fluid.resize(fluid_count);
+    for (auto& temperature : state.fluid) {
+        read_values(body, temperature);
+    }
     state.history.reserve(state.next_phase);
     for (std::size_t p = 0; p < state.next_phase; ++p) {
         state.history.push_back(read_phase(body, plan));
@@ -171,7 +228,7 @@ ReplayState read_checkpoint(std::istream& input, const Plan& plan, const Mesh& m
     if (body >> unexpected) {
         throw std::runtime_error("unexpected checkpoint contents");
     }
-    validate_history(plan, mesh, state.field, state.next_phase, state.history);
+    validate_history(plan, mesh, state.field, state.fluid, state.next_phase, state.history);
     return state;
 }
 

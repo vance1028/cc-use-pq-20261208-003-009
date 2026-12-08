@@ -7,6 +7,7 @@ namespace thermal {
 struct ReplayState {
     std::size_t next_phase{};
     std::vector<double> field;
+    std::vector<double> fluid;
     std::vector<PhaseSummary> history;
 };
 

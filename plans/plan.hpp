@@ -13,7 +13,7 @@ namespace thermal {
 using Tick = std::int64_t;
 
 enum class Side : std::size_t { west, east, south, north };
-enum class BoundaryKind { insulated, temperature, flux, convection };
+enum class BoundaryKind { insulated, temperature, flux, convection, fluid };
 
 constexpr std::array<Side, 4> sides{Side::west, Side::east, Side::south, Side::north};
 constexpr double reference_temperature = 273.15;
@@ -51,11 +51,41 @@ struct Boundary {
     double coefficient{};
 };
 
+// One well-mixed liquid segment of the shared loop. Its total heat capacity
+// is volume * volumetric_capacity. It exchanges heat through exactly one
+// boundary patch with the liquid-side film coefficient film (W/m^2/K).
+struct FluidDecl {
+    std::string name;
+    double volume{};              // m^3
+    double volumetric_capacity{}; // J/m^3/K
+    double initial{};              // K
+    std::string patch;            // linked patch name
+    double film{};                // W/m^2/K
+    std::size_t patch_id{};       // resolved during validation
+};
+
+// Ordered chain of fluid segments in the positive flow direction:
+// system inlet -> fluids[0] -> fluids[1] -> ... -> system outlet.
+struct LoopDecl {
+    std::string name;
+    std::vector<std::string> fluids;
+    std::vector<std::size_t> fluid_ids; // resolved during validation
+};
+
+// Per-phase loop duty. q is signed volumetric flow in m^3/s: q > 0 follows
+// the declared chain order, q < 0 reverses it, q == 0 stops the pump while
+// each segment keeps its inventory and keeps exchanging heat with its solid.
+struct FlowSchedule {
+    double q{};
+    double inlet{}; // prescribed supply temperature at the loop inlet, K
+};
+
 struct Phase {
     std::string name;
     Tick duration{};
     std::vector<double> sources;
     std::vector<Boundary> boundaries;
+    std::vector<FlowSchedule> flows{};
 };
 
 struct Plan {
@@ -63,6 +93,8 @@ struct Plan {
     Tick step{};
     std::vector<Zone> zones;
     std::vector<Patch> patches;
+    std::vector<FluidDecl> fluids;
+    std::vector<LoopDecl> loops;
     std::vector<Phase> phases;
     std::vector<std::size_t> cell_zones;
     std::vector<Tick> phase_ends;

@@ -49,6 +49,10 @@ WallLaw wall_law(const WallFace& face, const Boundary& bc) {
         const double g = 1.0 / (1.0 / face.conduction + 1.0 / film);
         return {g, bc.value, 0};
     }
+    case BoundaryKind::fluid:
+        // Fluid-coupled faces are assembled by the coupled solver from the
+        // FluidCircuit; the standalone wall law carries no fixed anchor.
+        return {};
     }
     throw std::logic_error("invalid wall condition");
 }
